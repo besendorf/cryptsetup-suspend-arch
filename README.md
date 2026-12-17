@@ -40,8 +40,8 @@ builds are compiled but haven't been tested.
 ### Arch Linux
 
 The package isn't in the AUR yet. `packaging/archlinux/PKGBUILD` builds it
-from the release tarball, once `v0.1.1` is tagged (until then, see
-"Building"):
+from the release tarball of
+[besendorf/cryptsetup-suspend-arch](https://github.com/besendorf/cryptsetup-suspend-arch):
 
 ```sh
 cd packaging/archlinux
@@ -159,12 +159,13 @@ rpmbuild -ta cryptsetup-suspend-0.1.1.tar.gz
 sudo dnf install ~/rpmbuild/RPMS/x86_64/cryptsetup-suspend-0.1.1-1.fc*.x86_64.rpm
 ```
 
-To build the Arch Linux package from a checkout instead of the release
-tarball (`base-devel` has the build dependencies):
+To build the Arch Linux package from the committed state of a checkout
+instead of the release tarball (`base-devel` has the build dependencies;
+the top directory has to be the one of GitHub's tarball):
 
 ```sh
-make dist
-cp cryptsetup-suspend-0.1.1.tar.gz packaging/archlinux/
+git archive --prefix=cryptsetup-suspend-arch-0.1.1/ \
+    -o packaging/archlinux/cryptsetup-suspend-0.1.1.tar.gz HEAD
 cd packaging/archlinux
 makepkg -si --skipchecksums
 ```

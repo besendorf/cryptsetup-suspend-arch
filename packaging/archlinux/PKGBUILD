@@ -6,7 +6,8 @@ pkgver=0.1.1
 pkgrel=1
 pkgdesc='Wipe LUKS volume keys from memory on system suspend'
 arch=('x86_64' 'aarch64')
-url='https://github.com/besendorf/cryptsetup-suspend-arch'
+_repo=cryptsetup-suspend-arch
+url="https://github.com/besendorf/$_repo"
 license=('GPL-3.0-or-later AND GPL-2.0-or-later')
 depends=(
   'bash'
@@ -21,7 +22,7 @@ depends=(
 )
 backup=('etc/cryptsetup-suspend.conf')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('cfebf5f71a3606607b932dcb2d71c3f0bb90c7e229a46a7a533d82fa43bdb418')
 
 _make() {
   make \
@@ -36,17 +37,17 @@ _make() {
 }
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$_repo-$pkgver"
   _make
 }
 
 check() {
-  cd "$pkgname-$pkgver"
+  cd "$_repo-$pkgver"
   make check
 }
 
 package() {
-  cd "$pkgname-$pkgver"
+  cd "$_repo-$pkgver"
   _make DESTDIR="$pkgdir" install
   install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md NOTICE
 }

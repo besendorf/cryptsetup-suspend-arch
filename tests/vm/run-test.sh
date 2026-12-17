@@ -277,10 +277,17 @@ rm -rf "$DIR/src" && cp -r "$SRC" "$DIR/src"
 (cd "$DIR/src" && make clean >/dev/null && make dist >/dev/null)
 vm scp "$DIR/src/cryptsetup-suspend-$VERSION.tar.gz" /root/
 if [ "$DISTRO" = arch ]; then
-    vm scp "$SRC/packaging/archlinux/PKGBUILD" /root/PKGBUILD
     # the tarball built from SRCDIR takes the place of the release download
     # (makepkg uses a source file that is already there), so its checksum
-    # can't match the PKGBUILD's
+    # can't match the PKGBUILD's. Its top directory must be the one of
+    # GitHub's tarball of besendorf/cryptsetup-suspend-arch.
+    rm -rf "$DIR/src/arch" && mkdir "$DIR/src/arch"
+    tar -xzf "$DIR/src/cryptsetup-suspend-$VERSION.tar.gz" -C "$DIR/src/arch"
+    mv "$DIR/src/arch/cryptsetup-suspend-$VERSION" "$DIR/src/arch/cryptsetup-suspend-arch-$VERSION"
+    tar --owner=0 --group=0 --numeric-owner -czf "$DIR/src/arch/cryptsetup-suspend-$VERSION.tar.gz" \
+        -C "$DIR/src/arch" "cryptsetup-suspend-arch-$VERSION"
+    vm scp "$DIR/src/arch/cryptsetup-suspend-$VERSION.tar.gz" /root/
+    vm scp "$SRC/packaging/archlinux/PKGBUILD" /root/PKGBUILD
     vm ssh "set -e
         grep -qx 'pkgver=$VERSION' /root/PKGBUILD || { echo 'PKGBUILD: pkgver is not $VERSION'; exit 1; }
         rm -rf /home/builder/pkg
