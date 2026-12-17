@@ -1,0 +1,51 @@
+# Maintainer: Janik Besendorf <janik at besendorf dot org>
+# Assisted-by: Claude Opus 5.5
+
+pkgname=cryptsetup-suspend
+pkgver=0.1.1
+pkgrel=1
+pkgdesc='Wipe LUKS volume keys from memory on system suspend'
+arch=('x86_64' 'aarch64')
+url='https://github.com/besendorf/cryptsetup-suspend-arch'
+license=('GPL-3.0-or-later AND GPL-2.0-or-later')
+depends=(
+  'coreutils'
+  'cryptsetup'
+  'glibc'
+  'grep'
+  'kbd'
+  'kmod'
+  'systemd'
+  'util-linux'
+)
+backup=('etc/cryptsetup-suspend.conf')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+_make() {
+  make \
+    PREFIX=/usr \
+    SYSCONFDIR=/etc \
+    LIBEXECDIR="/usr/lib/$pkgname" \
+    SYSTEMDUTILDIR=/usr/lib/systemd \
+    UNITDIR=/usr/lib/systemd/system \
+    MANDIR=/usr/share/man \
+    OPENVT=/usr/bin/openvt \
+    "$@"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  _make
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  make check
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  _make DESTDIR="$pkgdir" install
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md NOTICE
+}

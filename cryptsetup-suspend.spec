@@ -1,7 +1,7 @@
 # Assisted-by: Claude Opus 5.5
 
 Name:           cryptsetup-suspend
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Wipe LUKS volume keys from memory on system suspend
 
@@ -80,6 +80,11 @@ make check
 %{_mandir}/man7/cryptsetup-suspend.7*
 
 %changelog
+* Thu Dec 17 2026 Janik Besendorf <janik@besendorf.org> - 0.1.1-1
+- Mirror the host's symlinked /usr directories in the chroot; fixes the
+  suspend on systems where /usr/lib64 is a symlink (Arch Linux)
+- Assisted-by: Claude Opus 5.5
+
 * Wed Dec 09 2026 Janik Besendorf <janik@besendorf.org> - 0.1.0-1
 - Initial package, ported from the Debian cryptsetup-suspend package
   (cryptsetup 2:2.8.9-1)

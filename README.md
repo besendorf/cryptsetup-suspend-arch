@@ -1,24 +1,27 @@
-# cryptsetup-suspend for Fedora
+# cryptsetup-suspend for Fedora and Arch Linux
 
 Suspend all LUKS devices when the system suspends to RAM, which wipes their
 volume keys from memory, and ask for the passphrases on wakeup. This protects
 the keys against attacks that read the memory of a suspended machine
 (cold-boot and DMA attacks).
 
-It's meant for any Fedora system with LUKS-encrypted disks. It was tested
-in Fedora 45 VMs with the default Workstation layout (btrfs on LUKS), thin
-LVM on LUKS, additional LUKS disks (with a passphrase or a key file) and a
-LUKS container file, with GNOME, with Xfce and without a desktop (see
-"Testing in a VM"). It hasn't been tested on real hardware yet. Qubes OS
-dom0, which is based on Fedora, is another target (see "Qubes OS").
+It's meant for Fedora and Arch Linux systems with LUKS-encrypted disks. It
+was tested in Fedora 45 VMs with the default Workstation layout (btrfs on
+LUKS), thin LVM on LUKS, additional LUKS disks (with a passphrase or a key
+file) and a LUKS container file, with GNOME, with Xfce and without a
+desktop (see "Testing in a VM"). The Arch Linux package is new and hasn't
+been tested in a VM yet. Nothing has been tested on real hardware yet. Qubes OS dom0, which
+is based on Fedora, is another target (see "Qubes OS").
 
 This is a port of Debian's [`cryptsetup-suspend`][debian] package (Debian
-cryptsetup 2:2.8.9-1) to Fedora. The port was started from
+cryptsetup 2:2.8.9-1) to Fedora and Arch Linux. The port was started from
 [QubesOS/qubes-issues#2890](https://github.com/QubesOS/qubes-issues/issues/2890).
 
 [debian]: https://salsa.debian.org/cryptsetup-team/cryptsetup/-/tree/debian/latest/debian/scripts/suspend
 
 ## Installing
+
+### Fedora
 
 Builds for Fedora 43, 44, 45 and rawhide (x86_64 and aarch64) are in the
 [besendorf/cryptsetup-suspend](https://copr.fedorainfracloud.org/coprs/besendorf/cryptsetup-suspend/)
@@ -32,6 +35,16 @@ sudo dnf install cryptsetup-suspend
 Copr is not part of Fedora itself; the package isn't in the official
 Fedora repositories yet. To build it yourself, see "Building". aarch64
 builds are compiled but haven't been tested.
+
+### Arch Linux
+
+The package isn't in the AUR yet. `packaging/archlinux/PKGBUILD` builds it
+from the release tarball:
+
+```sh
+cd packaging/archlinux
+makepkg -si
+```
 
 ## Usage
 
@@ -69,15 +82,17 @@ See `man 7 cryptsetup-suspend`.
 
 ## Differences from the Debian version
 
-Fedora uses dracut instead of initramfs-tools and has none of Debian's
-cryptsetup shell helpers (`/lib/cryptsetup/functions`, `askpass`), so:
+Fedora (dracut) and Arch Linux (mkinitcpio) don't use initramfs-tools and
+have none of Debian's cryptsetup shell helpers
+(`/lib/cryptsetup/functions`, `askpass`), so:
 
 - **No unpacked initramfs.** Debian extracts the initramfs into a ramfs and
   chroots into it, to use its shell, `cryptsetup` and `askpass` for resuming.
   The port builds a much smaller chroot (about 10 MB) with only
-  `cryptsetup-suspend` and the libraries `ldd` reports. It doesn't depend on
-  what dracut put into the image or on its compression format, and nothing is
-  unpacked from `/boot`.
+  `cryptsetup-suspend` and the libraries `ldd` reports, with the same
+  merged-`/usr` symlinks as the host (`/lib64`, `/usr/lib64` and so on). It
+  doesn't depend on what dracut or mkinitcpio put into the image or on its
+  compression format, and nothing is unpacked from `/boot`.
 - **Resuming is done by `cryptsetup-suspend` itself** (new `--resume` and
   `--no-resume` options; without them it behaves like the Debian program). It
   reads the passphrase from the terminal with echo off and calls
@@ -115,7 +130,8 @@ cryptsetup shell helpers (`/lib/cryptsetup/functions`, `askpass`), so:
 - **Messages also go to `/dev/kmsg`**, so they show up in the journal after
   resume (`journalctl -t cryptsetup-suspend`), although journald is frozen
   while the program runs.
-- Paths follow Fedora: `/usr/libexec/cryptsetup-suspend/`,
+- Paths follow Fedora: `/usr/libexec/cryptsetup-suspend/` (on Arch Linux
+  `/usr/lib/cryptsetup-suspend/`),
   `/etc/cryptsetup-suspend.conf`, hooks from `/usr/lib/systemd/system-sleep/`
   (the only directory Fedora's `systemd-sleep` runs them from). A failing hook
   is logged and doesn't stop the suspend, as with `systemd-sleep`.
@@ -137,8 +153,18 @@ dependencies):
 
 ```sh
 make dist
-rpmbuild -ta cryptsetup-suspend-0.1.0.tar.gz
-sudo dnf install ~/rpmbuild/RPMS/x86_64/cryptsetup-suspend-0.1.0-1.fc*.x86_64.rpm
+rpmbuild -ta cryptsetup-suspend-0.1.1.tar.gz
+sudo dnf install ~/rpmbuild/RPMS/x86_64/cryptsetup-suspend-0.1.1-1.fc*.x86_64.rpm
+```
+
+To build the Arch Linux package from a checkout instead of the release
+tarball (`base-devel` has the build dependencies):
+
+```sh
+make dist
+cp cryptsetup-suspend-0.1.1.tar.gz packaging/archlinux/
+cd packaging/archlinux
+makepkg -si --skipchecksums
 ```
 
 ## Testing in a VM
@@ -150,6 +176,11 @@ sudo dnf install ~/rpmbuild/RPMS/x86_64/cryptsetup-suspend-0.1.0-1.fc*.x86_64.rp
   btrfs (the default, as on Fedora Workstation), or `LAYOUT=lvm` or
   `LAYOUT=thinp` (thin LVM, which Qubes OS dom0 also uses). It generates a
   random LUKS passphrase and an SSH key for root in `WORKDIR`.
+- `install-vm-arch.sh WORKDIR` installs Arch Linux from the latest ISO
+  image (its signature is checked against the `archlinux-keyring` package):
+  ext4 directly on LUKS2, a mkinitcpio initramfs with the `sd-encrypt`
+  hook, GRUB, and the `base-devel` and `namcap` packages to build and check
+  the package in the VM.
 - `vm.py --dir WORKDIR …` boots the VM (unlocking LUKS over the serial
   console), runs commands over SSH, waits for the guest to suspend, wakes it
   up, types on its keyboard, takes screenshots and dumps the guest memory to
@@ -158,7 +189,8 @@ sudo dnf install ~/rpmbuild/RPMS/x86_64/cryptsetup-suspend-0.1.0-1.fc*.x86_64.rp
 - `setup-desktop.sh WORKDIR gnome|xfce` installs GNOME with GDM (as on
   Fedora Workstation) or Xfce with LightDM (as in Fedora's Xfce spin and
   Qubes OS dom0) and logs a user in automatically.
-- `run-test.sh WORKDIR SRCDIR` runs the whole test. `EXTRA_DEVICES=y` adds
+- `run-test.sh WORKDIR SRCDIR` runs the whole test, on Fedora with the RPM
+  (and `rpmlint`), on Arch Linux with the PKGBUILD (and `namcap`). `EXTRA_DEVICES=y` adds
   three LUKS devices (passphrase on a second disk, key file in
   `/etc/crypttab`, container file on the root filesystem); `DESKTOP=y`
   checks a desktop session and `UNLOCK_SESSIONS`. See the comment at the top
@@ -267,7 +299,7 @@ QEMU notes:
 
 `cryptsetup-suspend.spec` builds the package. `Source0:` expects the
 repository at <https://github.com/besendorf/cryptsetup-suspend> with a tag
-`v0.1.0`. Before submitting it for review, check the spec and the `rpmlint`
+`v0.1.1`. Before submitting it for review, check the spec and the `rpmlint`
 output yourself: the Fedora AI policy doesn't allow an AI to be the final
 judge of a contribution.
 
@@ -296,9 +328,15 @@ dom0's older Fedora release.
 
 [qubes-contrib]: https://doc.qubes-os.org/en/latest/developer/general/package-contributions.html
 
+## Arch Linux packaging status
+
+`packaging/archlinux/PKGBUILD` is meant to become the AUR package. The AUR
+submission guidelines ask uploaders to check a package carefully; `namcap`
+and the VM test are a start, but the review is up to the maintainer.
+
 ## AI assistance
 
-The Fedora port was written with AI assistance (Claude Opus 5.5), following
+The port was written with AI assistance (Claude Opus 5.5), following
 the [Fedora AI-Assisted Contributions Policy][policy]. Files that contain
 AI-assisted changes say so with an `Assisted-by:` line, and commits should
 carry an `Assisted-by:` trailer. The contributor who submits this code is

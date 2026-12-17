@@ -1,6 +1,7 @@
 #!/bin/sh
 # End-to-end test of cryptsetup-suspend in a Fedora VM installed with
-# install-vm.sh. See README.md.
+# install-vm.sh or an Arch Linux VM installed with install-vm-arch.sh. See
+# README.md.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright © 2026 Janik Besendorf <janik@besendorf.org>
@@ -11,7 +12,9 @@
 # 1. boots the VM and reads the LUKS volume keys
 # 2. control: suspends without cryptsetup-suspend, the root device's key must
 #    be found in the guest memory (shows that the memory search works)
-# 3. builds the RPM from SRCDIR in the VM, runs rpmlint and installs it
+# 3. builds the package from SRCDIR in the VM, lints and installs it: the RPM
+#    with rpmlint on Fedora, packaging/archlinux/PKGBUILD with namcap on
+#    Arch Linux
 # 4. suspends with cryptsetup-suspend: no key may be in memory; after
 #    wakeup the system must stay locked until the passphrase is entered, a
 #    wrong passphrase must be rejected and the right one accepted, without
@@ -34,7 +37,7 @@ set -eu
 DIR="$(cd "$1" && pwd)"
 SRC="$(cd "$2" && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-VERSION=0.1.0
+VERSION="$(sed -n 's/^VERSION *= *//p' "$SRC/Makefile")"
 EXTRA_DEVICES="${EXTRA_DEVICES:-n}"
 DESKTOP="${DESKTOP:-n}"
 MEMORY="${MEMORY:-3072}"
@@ -174,8 +177,10 @@ locked_cycle() {
         awk -v a="$a" -v b="$b" "BEGIN { printf \"time from systemd-suspend.service start to suspend: %.1f s\n\", b - a }"
         echo "sync_on_suspend: $(cat /sys/power/sync_on_suspend), freeze_filesystems: $(cat /sys/power/freeze_filesystems 2>/dev/null)"
         if [ -e /run/cryptsetup-suspend ]; then echo "chroot left behind"; exit 1; fi
-        echo "--- SELinux denials since boot ($(getenforce)):"
-        ausearch --input-logs -i -m avc,user_avc -ts boot 2>&1 </dev/null | tail -20 || true'
+        if command -v getenforce >/dev/null; then
+            echo "--- SELinux denials since boot ($(getenforce)):"
+            ausearch --input-logs -i -m avc,user_avc -ts boot 2>&1 </dev/null | tail -20 || true
+        fi'
 
     if [ "$EXTRA_DEVICES" = y ]; then
         # the container (on a loop device on the root filesystem) must be
@@ -214,8 +219,22 @@ if [ "$(vm status 2>/dev/null || true)" = running ]; then
 fi
 fresh_vm
 
+DISTRO="$(vm ssh '. /etc/os-release && echo "$ID"')"
+case "$DISTRO" in
+    fedora)
+        PKG_QUERY="rpm -q"
+        PKG_REMOVE="dnf -y -q remove cryptsetup-suspend"
+        ;;
+    arch)
+        PKG_QUERY="pacman -Q"
+        PKG_REMOVE="pacman -Rns --noconfirm cryptsetup-suspend"
+        ;;
+    *) fail "unsupported guest distribution: $DISTRO" ;;
+esac
+
 step "system information"
-vm ssh 'uname -r; rpm -q systemd cryptsetup kbd; getenforce
+vm ssh "uname -r; $PKG_QUERY systemd cryptsetup kbd"
+vm ssh 'if command -v getenforce >/dev/null; then getenforce; fi
         echo "mem_sleep: $(cat /sys/power/mem_sleep)"
         echo "freeze_filesystems: $(cat /sys/power/freeze_filesystems 2>/dev/null)"
         lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINTS'
@@ -240,7 +259,7 @@ echo "keys: $(cd "$DIR/keys" && echo *.hex)"
 
 if [ "${SKIP_CONTROL:-}" != "y" ]; then
     step "control: suspend without cryptsetup-suspend"
-    vm ssh 'dnf -y -q remove cryptsetup-suspend >/dev/null 2>&1 || true; ! rpm -q cryptsetup-suspend'
+    vm ssh "$PKG_REMOVE >/dev/null 2>&1 || true; ! $PKG_QUERY cryptsetup-suspend 2>/dev/null"
     BOOT_ID="$(boot_id)"
     suspend_vm
     vm dump-search "$DIR"/keys/*.hex | tee "$DIR/control.txt"
@@ -251,17 +270,36 @@ if [ "${SKIP_CONTROL:-}" != "y" ]; then
     [ "$(boot_id)" = "$BOOT_ID" ] || fail "the VM rebooted"
 fi
 
-step "build, lint and install the RPM"
+step "build, lint and install the package"
 rm -rf "$DIR/src" && cp -r "$SRC" "$DIR/src"
 (cd "$DIR/src" && make clean >/dev/null && make dist >/dev/null)
 vm scp "$DIR/src/cryptsetup-suspend-$VERSION.tar.gz" /root/
-vm ssh "set -e; cd /root; rm -rf rpmbuild
+if [ "$DISTRO" = arch ]; then
+    vm scp "$SRC/packaging/archlinux/PKGBUILD" /root/PKGBUILD
+    # the tarball built from SRCDIR takes the place of the release download
+    # (makepkg uses a source file that is already there), so its checksum
+    # can't match the PKGBUILD's
+    vm ssh "set -e
+        grep -qx 'pkgver=$VERSION' /root/PKGBUILD || { echo 'PKGBUILD: pkgver is not $VERSION'; exit 1; }
+        rm -rf /home/builder/pkg
+        install -d -o builder -g builder /home/builder/pkg
+        install -o builder -g builder -m 0644 /root/PKGBUILD /root/cryptsetup-suspend-$VERSION.tar.gz /home/builder/pkg/
+        cd /home/builder/pkg
+        runuser -u builder -- makepkg --skipchecksums --noconfirm >makepkg.log 2>&1 || { tail -30 makepkg.log; exit 1; }
+        grep -E '^(sh -n|for f in)' makepkg.log || true
+        namcap PKGBUILD cryptsetup-suspend-$VERSION-*-x86_64.pkg.tar.zst || true
+        pacman -U --noconfirm cryptsetup-suspend-$VERSION-*-x86_64.pkg.tar.zst >/dev/null
+        sed -i 's/^UNLOCK_SESSIONS=.*//' /etc/cryptsetup-suspend.conf
+        pacman -Q cryptsetup-suspend"
+else
+    vm ssh "set -e; cd /root; rm -rf rpmbuild
         rpmbuild -ta cryptsetup-suspend-$VERSION.tar.gz >rpmbuild.log 2>&1 || { tail -30 rpmbuild.log; exit 1; }
         grep -E '^(\\+ make check|sh -n)' rpmbuild.log || true
         rpmlint rpmbuild/SRPMS/cryptsetup-suspend-$VERSION-*.src.rpm rpmbuild/RPMS/x86_64/cryptsetup-suspend-$VERSION-*.rpm || true
         dnf -y -q install rpmbuild/RPMS/x86_64/cryptsetup-suspend-$VERSION-*.x86_64.rpm
         sed -i 's/^UNLOCK_SESSIONS=.*//' /etc/cryptsetup-suspend.conf
         rpm -q cryptsetup-suspend"
+fi
 
 step "suspend with cryptsetup-suspend"
 locked_cycle default

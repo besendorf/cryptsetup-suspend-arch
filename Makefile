@@ -4,7 +4,7 @@
 # Assisted-by: Claude Opus 5.5
 
 NAME            = cryptsetup-suspend
-VERSION         = 0.1.0
+VERSION         = 0.1.1
 
 PREFIX         ?= /usr
 SYSCONFDIR     ?= /etc
