@@ -85,8 +85,15 @@ suspend_vm() {
     # the SSH session gets frozen with cryptsetup-suspend; the ServerAlive*
     # options make ssh give up. Kernel messages on the serial console show
     # whether the guest came back right away.
+    t0=$(date +%s.%N)
     vm ssh 'dmesg -n 7; systemctl suspend' || true
-    vm wait-status suspended --timeout 60 >/dev/null && return 0
+    if vm wait-status suspended --timeout 60 >/dev/null; then
+        # timed on the host: in the guest, the journal's and the kernel's
+        # clocks don't agree around the suspend
+        awk -v a="$t0" -v b="$(date +%s.%N)" \
+            'BEGIN { printf "suspended %.1f s after systemctl suspend (timed on the host)\n", b - a }'
+        return 0
+    fi
     if tail -c +$((start+1)) "$DIR/serial.log" | grep -aq 'Low-level resume complete'; then
         fail "the guest came back right away (ACPI PM registers gone?)"
     fi
@@ -168,13 +175,8 @@ locked_cycle() {
         # end up in the journal with the identifier cryptsetup-suspend
         echo "--- journal:"; journalctl -b -o short-monotonic -t cryptsetup-suspend
         journalctl -b -o cat -t cryptsetup-suspend | grep -q "No key available with this passphrase" || { echo "wrong passphrase not logged"; exit 1; }
-        echo "--- kernel warnings:"; journalctl -b -k -o cat | grep -A1 "WARNING:" || echo none
+        echo "--- kernel warnings:"; journalctl -b -k -o cat | grep -A1 "^WARNING:" || echo none
         echo "--- systemd-suspend.service:"; journalctl -b -o cat -u systemd-suspend.service | tail -5
-        # from the start of the service to the kernel suspend (journald is
-        # frozen in between, the kernel log has the real times)
-        a="$(journalctl -b -o short-monotonic -u systemd-suspend.service | sed -n "s/^\[ *\([0-9.]*\)\].*Starting systemd-suspend.*/\1/p" | tail -1)"
-        b="$(dmesg | sed -n "s/^\[ *\([0-9.]*\)\] PM: suspend entry.*/\1/p" | tail -1)"
-        awk -v a="$a" -v b="$b" "BEGIN { printf \"time from systemd-suspend.service start to suspend: %.1f s\n\", b - a }"
         echo "sync_on_suspend: $(cat /sys/power/sync_on_suspend), freeze_filesystems: $(cat /sys/power/freeze_filesystems 2>/dev/null)"
         if [ -e /run/cryptsetup-suspend ]; then echo "chroot left behind"; exit 1; fi
         if command -v getenforce >/dev/null; then

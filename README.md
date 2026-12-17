@@ -9,9 +9,10 @@ It's meant for Fedora and Arch Linux systems with LUKS-encrypted disks. It
 was tested in Fedora 45 VMs with the default Workstation layout (btrfs on
 LUKS), thin LVM on LUKS, additional LUKS disks (with a passphrase or a key
 file) and a LUKS container file, with GNOME, with Xfce and without a
-desktop (see "Testing in a VM"). The Arch Linux package is new and hasn't
-been tested in a VM yet. Nothing has been tested on real hardware yet. Qubes OS dom0, which
-is based on Fedora, is another target (see "Qubes OS").
+desktop, and in an Arch Linux VM with ext4 directly on LUKS and additional
+LUKS devices (see "Testing in a VM"). It hasn't been tested on real
+hardware yet. Qubes OS dom0, which is based on Fedora, is another target
+(see "Qubes OS").
 
 This is a port of Debian's [`cryptsetup-suspend`][debian] package (Debian
 cryptsetup 2:2.8.9-1) to Fedora and Arch Linux. The port was started from
@@ -39,7 +40,8 @@ builds are compiled but haven't been tested.
 ### Arch Linux
 
 The package isn't in the AUR yet. `packaging/archlinux/PKGBUILD` builds it
-from the release tarball:
+from the release tarball, once `v0.1.1` is tagged (until then, see
+"Building"):
 
 ```sh
 cd packaging/archlinux
@@ -123,7 +125,7 @@ have none of Debian's cryptsetup shell helpers
 - **The kernel crypto API modules** (`af_alg`, `algif_skcipher`,
   `algif_hash`) are loaded before suspending, since they can't be loaded from
   the suspended disk when the keyslots are decrypted. (Fedora's kernel has
-  them built in; this is for other kernel configurations.)
+  them built in; Arch Linux's has them as modules.)
 - **Stacking order** comes from sysfs (`slaves`, and the backing file of loop
   devices), so a LUKS container file on an encrypted root filesystem is
   suspended before the root device and resumed after it.
@@ -235,14 +237,41 @@ Further runs on the same day, all passed, `rpmlint` clean:
   and locks on logind's `PrepareForSleep`, before the wrapper freezes the
   user's processes. It doesn't set logind's `LockedHint`, so the test asks
   xfce4-screensaver itself.
-- The test also measures the time from the start of
-  `systemd-suspend.service` to the kernel's suspend: 1.5 to 1.9 s on the
-  thin LVM VM (the wrapper about 1.1 s, the program about 0.6 s). One
-  earlier run on that VM took 56 s; that didn't happen again in three later
-  measurements, and the cause is unknown.
+- The test measured the time from the start of `systemd-suspend.service`
+  to the kernel's suspend in the guest: 1.5 to 1.9 s on the thin LVM VM
+  (the wrapper about 1.1 s, the program about 0.6 s), and 56 s in one
+  earlier run. That compared the journal's clock with the kernel log's,
+  which don't agree around a suspend in the VM: on Arch Linux the same
+  comparison gave 55.7 s, while every suspend timed from the host took 0.8
+  to 1.0 s. So the 56 s was probably not real either. The test now times
+  the suspend on the host.
 
-Not tested yet: other screen lockers (`light-locker`, `xscreensaver`), real
-hardware and Qubes OS dom0.
+Results on Arch Linux (2026-12-17; ISO 2026.12.01, kernel 7.3.9-arch1-1,
+systemd 262.2, cryptsetup 2.8.9; ext4 directly on LUKS2, mkinitcpio with
+`sd-encrypt`; 3 GB RAM), both runs passed:
+
+- Default: both halves of the volume key were in memory without the
+  package and nothing with it. SSH didn't respond until the passphrase was
+  typed on VT 8, a wrong passphrase was rejected and logged, and the system
+  resumed without a reboot. Afterwards the device was active and writable,
+  `sync_on_suspend` was restored and the chroot was gone.
+- `EXTRA_DEVICES=y`: all four volume keys were in memory without the
+  package and none with it. The container was suspended before and resumed
+  after the root device, and the key file device was resumed with its key
+  file.
+- The VM was suspended 0.8 to 1.0 s after `systemctl suspend` (timed on the
+  host).
+- The kernel logged the `WARNING` described under "Known limitations".
+- `namcap` only warns that the runtime dependencies (`coreutils`, `grep`,
+  `kbd`, `kmod`, `systemd`, `util-linux`) "may not be needed": it can't see
+  that the wrapper script calls their programs.
+- Version 0.1.0 can't work on Arch Linux: `/usr/lib64` is a symlink to
+  `lib` there, and its chroot had a real `usr/lib64` directory, so the
+  program loader ended up where the binary doesn't look for it. 0.1.1
+  mirrors the host's symlinks.
+
+Not tested yet: other screen lockers (`light-locker`, `xscreensaver`), a
+desktop on Arch Linux, real hardware and Qubes OS dom0.
 
 QEMU notes:
 
@@ -280,9 +309,10 @@ QEMU notes:
   kernel's firmware loader reads files relative to the root of PID 1
   (`kernel_read_file_from_path_initns()`), not from the chroot. This needs
   to be checked on real hardware.
-- With Linux 7.2, waking up logs a harmless `WARNING` in `may_unfreeze()`
-  (`fs/super.c`) when a filesystem sits directly on a LUKS device (the
-  default btrfs layout): `luksSuspend` freezes that filesystem from
+- With Linux 7.2 and 7.3, waking up logs a harmless `WARNING` in
+  `fs/super.c` (`may_unfreeze()` on 7.2, `thaw_super_locked()` on 7.3)
+  when a filesystem sits directly on a LUKS device (the default btrfs
+  layout on Fedora, ext4 in the Arch Linux test): `luksSuspend` freezes that filesystem from
   userspace, and the kernel's suspend code calls `filesystems_thaw()` even
   when `freeze_filesystems` is off. The kernel refuses that thaw, so the
   filesystem stays frozen until `luksResume`. A fix is already in the
