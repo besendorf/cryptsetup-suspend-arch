@@ -200,11 +200,11 @@ EOF
 
 # Prepare a minimal chroot on a ramfs (never swapped out) that contains
 # nothing but cryptsetup-suspend and its libraries. Unlike the Debian version
-# this doesn't unpack the initramfs: Fedora's (dracut) initramfs has no
-# shell helpers to resume devices, and cryptsetup-suspend --resume makes them
-# unnecessary.
+# this doesn't unpack the initramfs: Fedora's (dracut) and Arch Linux's
+# (mkinitcpio) initramfs have no shell helpers to resume devices, and
+# cryptsetup-suspend --resume makes them unnecessary.
 mount_chroot() {
-    local d
+    local d t
     if [ -d "$CHROOT_DIR" ]; then
         # left over from a previous run that was killed
         umount -R -- "$CHROOT_DIR" 2>/dev/null || true
@@ -214,12 +214,22 @@ mount_chroot() {
     mount -t ramfs -o nodev,mode=0700 ramfs "$CHROOT_DIR"
     CHROOT_MOUNTED="y"
 
-    mkdir -p -- "$CHROOT_DIR/usr/bin" "$CHROOT_DIR/usr/sbin" \
-        "$CHROOT_DIR/usr/lib" "$CHROOT_DIR/usr/lib64"
-    # mirror the merged-/usr symlinks (/lib64 -> usr/lib64 etc.)
-    for d in bin sbin lib lib64; do
+    # Mirror the host's merged-/usr layout: directories that are symlinks
+    # there must be symlinks in the chroot too (Fedora: /lib64 -> usr/lib64;
+    # Arch Linux: /lib64 -> usr/lib and /usr/lib64 -> lib). Otherwise the
+    # program interpreter, which ldd reports under its resolved path, isn't
+    # found under the path the binary asks for. Real directories first, so
+    # that the symlinks never dangle when files are copied.
+    for d in usr/bin usr/lib usr/sbin usr/lib64 bin sbin lib lib64; do
         if [ -L "/$d" ]; then
-            ln -s -- "$(readlink "/$d")" "$CHROOT_DIR/$d"
+            t="$(readlink "/$d")"
+            case "$t" in
+                # keep absolute targets inside the chroot
+                /*) ln -s -r -- "$CHROOT_DIR$t" "$CHROOT_DIR/$d";;
+                *) ln -s -- "$t" "$CHROOT_DIR/$d";;
+            esac
+        elif [ -d "/$d" ]; then
+            mkdir -p -- "$CHROOT_DIR/$d"
         fi
     done
 
