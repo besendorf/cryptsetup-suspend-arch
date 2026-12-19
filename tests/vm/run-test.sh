@@ -45,6 +45,7 @@ vm() { python3 "$HERE/vm.py" --dir "$DIR" "$@"; }
 step() { printf '\n=== %s\n' "$*"; }
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 passphrase() { tr -d '\n' <"$DIR/luks-pass.txt"; }
+. "$HERE/assertions.sh"
 
 BOOT_ARGS="--memory $MEMORY"
 PROMPTS=1  # passphrase prompts on resume
@@ -130,10 +131,7 @@ locked_cycle() {
     fi
     suspend_vm
     vm screenshot "$DIR/vt8-$1-suspended.png"
-    vm dump-search "$DIR"/keys/*.hex | tee "$DIR/test-$1.txt"
-    if grep -v '"full key": 0, "first half": 0, "second half": 0' "$DIR/test-$1.txt"; then
-        fail "a volume key is still in memory"
-    fi
+    check_dump "$DIR/test-$1.txt" "$DIR"/keys/*.hex
 
     MARK=$(wc -c <"$DIR/serial.log")
     vm qmp system_wakeup >/dev/null
@@ -162,15 +160,16 @@ locked_cycle() {
     sleep 5
     vm screenshot "$DIR/vt8-$1-after.png"
 
+    mounts=/
+    if [ "$EXTRA_DEVICES" = y ]; then
+        mounts="$mounts /mnt/csp-pass /mnt/csp-keyed /mnt/csp-container"
+    fi
+    vm ssh "sh -s -- $mounts" <"$HERE/guest-filesystems.sh" || fail "filesystem check failed"
     vm ssh 'set -e
         dmsetup info -c -o name,suspended
         if dmsetup info -c --noheadings -o suspended | grep -q Suspended; then
             echo "a device is still suspended"; exit 1
         fi
-        for m in / /mnt/csp-pass /mnt/csp-keyed /mnt/csp-container; do
-            if mountpoint -q "$m"; then echo test >"$m/after-resume" && sync && rm "$m/after-resume"; fi
-        done
-        echo "all filesystems writable"
         # the wrapper logs with systemd-cat, the program to /dev/kmsg: both
         # end up in the journal with the identifier cryptsetup-suspend
         echo "--- journal:"; journalctl -b -o short-monotonic -t cryptsetup-suspend
@@ -208,7 +207,7 @@ locked_cycle() {
         [ "$(echo "$AFTER" | field activeVT)" = "tty$(echo "$AFTER" | field VTNr)" ] || \
             fail "the display didn't return to the desktop session"
         echo "the display is back on the desktop session's VT"
-        LOCKED_AFTER="$(echo "$AFTER" | field Locked)"
+        check_lock "$1" "$(echo "$AFTER" | field Locked)"
     fi
 }
 
@@ -253,6 +252,9 @@ if [ "$EXTRA_DEVICES" = y ]; then
     passphrase | vm ssh 'sh /root/guest-extra-devices.sh keys' | while read -r name key; do
         printf '%s' "$key" >"$DIR/keys/$name.hex"
     done
+    for name in csp-pass csp-keyed csp-container; do
+        [ -s "$DIR/keys/$name.hex" ] || fail "missing test data for $name"
+    done
 fi
 for k in "$DIR"/keys/*.hex; do
     [ "$(wc -c <"$k")" -ge 64 ] || fail "couldn't read the volume key ${k##*/}"
@@ -264,7 +266,8 @@ if [ "${SKIP_CONTROL:-}" != "y" ]; then
     vm ssh "$PKG_REMOVE >/dev/null 2>&1 || true; ! $PKG_QUERY cryptsetup-suspend 2>/dev/null"
     BOOT_ID="$(boot_id)"
     suspend_vm
-    vm dump-search "$DIR"/keys/*.hex | tee "$DIR/control.txt"
+    vm dump-search "$DIR"/keys/*.hex >"$DIR/control.txt" || fail "control dump failed"
+    cat "$DIR/control.txt"
     grep -q '^root.hex: .*"first half": [1-9]' "$DIR/control.txt" || \
         fail "the key wasn't found without cryptsetup-suspend, the memory search doesn't work"
     vm qmp system_wakeup >/dev/null
@@ -277,24 +280,18 @@ rm -rf "$DIR/src" && cp -r "$SRC" "$DIR/src"
 (cd "$DIR/src" && make clean >/dev/null && make dist >/dev/null)
 vm scp "$DIR/src/cryptsetup-suspend-$VERSION.tar.gz" /root/
 if [ "$DISTRO" = arch ]; then
-    # the tarball built from SRCDIR takes the place of the release download
-    # (makepkg uses a source file that is already there), so its checksum
-    # can't match the PKGBUILD's. Its top directory must be the one of
-    # GitHub's tarball of besendorf/cryptsetup-suspend-arch.
-    rm -rf "$DIR/src/arch" && mkdir "$DIR/src/arch"
-    tar -xzf "$DIR/src/cryptsetup-suspend-$VERSION.tar.gz" -C "$DIR/src/arch"
-    mv "$DIR/src/arch/cryptsetup-suspend-$VERSION" "$DIR/src/arch/cryptsetup-suspend-arch-$VERSION"
-    tar --owner=0 --group=0 --numeric-owner -czf "$DIR/src/arch/cryptsetup-suspend-$VERSION.tar.gz" \
-        -C "$DIR/src/arch" "cryptsetup-suspend-arch-$VERSION"
-    vm scp "$DIR/src/arch/cryptsetup-suspend-$VERSION.tar.gz" /root/
-    vm scp "$SRC/packaging/archlinux/PKGBUILD" /root/PKGBUILD
+    # Test the local archive with a matching checksum in a temporary recipe.
+    digest="$(sha256sum "$DIR/src/cryptsetup-suspend-$VERSION.tar.gz")"
+    sed "s/^sha256sums=.*/sha256sums=('${digest%% *}')/" \
+        "$SRC/packaging/archlinux/PKGBUILD" >"$DIR/PKGBUILD"
+    vm scp "$DIR/PKGBUILD" /root/PKGBUILD
     vm ssh "set -e
         grep -qx 'pkgver=$VERSION' /root/PKGBUILD || { echo 'PKGBUILD: pkgver is not $VERSION'; exit 1; }
         rm -rf /home/builder/pkg
         install -d -o builder -g builder /home/builder/pkg
         install -o builder -g builder -m 0644 /root/PKGBUILD /root/cryptsetup-suspend-$VERSION.tar.gz /home/builder/pkg/
         cd /home/builder/pkg
-        runuser -u builder -- makepkg --skipchecksums --noconfirm >makepkg.log 2>&1 || { tail -30 makepkg.log; exit 1; }
+        runuser -u builder -- makepkg --noconfirm >makepkg.log 2>&1 || { tail -30 makepkg.log; exit 1; }
         grep -E '^(sh -n|for f in)' makepkg.log || true
         namcap PKGBUILD cryptsetup-suspend-$VERSION-*-x86_64.pkg.tar.zst || true
         pacman -U --noconfirm cryptsetup-suspend-$VERSION-*-x86_64.pkg.tar.zst >/dev/null
@@ -314,17 +311,10 @@ step "suspend with cryptsetup-suspend"
 locked_cycle default
 
 if [ "$DESKTOP" = y ]; then
-    LOCKED_DEFAULT="$LOCKED_AFTER"
     step "suspend with UNLOCK_SESSIONS=\"true\""
     vm ssh 'echo "UNLOCK_SESSIONS=\"true\"" >>/etc/cryptsetup-suspend.conf'
     locked_cycle unlock
     vm ssh "sed -i 's/^UNLOCK_SESSIONS=.*//' /etc/cryptsetup-suspend.conf"
-    echo "session locked after resume: $LOCKED_DEFAULT by default, $LOCKED_AFTER with UNLOCK_SESSIONS=\"true\""
-    if [ "$LOCKED_DEFAULT" = yes ]; then
-        [ "$LOCKED_AFTER" = no ] || fail "UNLOCK_SESSIONS=\"true\" didn't unlock the session"
-    else
-        echo "(the desktop didn't lock the session on suspend, so UNLOCK_SESSIONS can't be checked)"
-    fi
 fi
 
 step "PASS"

@@ -4,7 +4,8 @@
 # Assisted-by: Claude Opus 5.5
 
 NAME            = cryptsetup-suspend
-VERSION         = 0.1.1
+VERSION         = 0.1.2
+DISTDIR         = $(NAME)-arch-$(VERSION)
 
 PREFIX         ?= /usr
 SYSCONFDIR     ?= /etc
@@ -48,6 +49,9 @@ check: src/cryptsetup-suspend-wrapper
 	sh -n src/cryptsetup-suspend-wrapper
 	for f in tests/vm/*.sh; do sh -n "$$f" || exit 1; done
 	@if command -v shellcheck >/dev/null; then shellcheck -s sh -e SC3043 src/cryptsetup-suspend-wrapper; fi
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	    $(CC) $(CPPFLAGS) $(CFLAGS) $(WARNFLAGS) $(CRYPTSETUP_CFLAGS) -o "$$tmp/helper" tests/helper.c $(LDFLAGS) $(CRYPTSETUP_LIBS); \
+	    sh tests/check.sh "$$tmp"
 
 install: all
 	install -D -m0755 src/cryptsetup-suspend $(DESTDIR)$(LIBEXECDIR)/cryptsetup-suspend
@@ -57,17 +61,16 @@ install: all
 	install -D -m0644 man/cryptsetup-suspend.7 $(DESTDIR)$(MANDIR)/man7/cryptsetup-suspend.7
 
 dist:
-	rm -rf $(NAME)-$(VERSION)
-	mkdir $(NAME)-$(VERSION)
+	mkdir $(DISTDIR)
 	cp -r --parents Makefile README.md NOTICE LICENSES cryptsetup-suspend.conf \
-		cryptsetup-suspend.spec src/cryptsetup-suspend.c \
+		cryptsetup-suspend.spec packaging/archlinux/PKGBUILD src/cryptsetup-suspend.c \
 		src/cryptsetup-suspend-wrapper.in systemd/cryptsetup-suspend.conf.in \
-		man/cryptsetup-suspend.7.in tests $(NAME)-$(VERSION)/
-	find $(NAME)-$(VERSION) -type d -exec chmod 0755 {} +
-	find $(NAME)-$(VERSION) -type f -exec chmod 0644 {} +
-	chmod 0755 $(NAME)-$(VERSION)/tests/vm/*.sh $(NAME)-$(VERSION)/tests/vm/*.py
-	tar --owner=0 --group=0 --numeric-owner -czf $(NAME)-$(VERSION).tar.gz $(NAME)-$(VERSION)
-	rm -rf $(NAME)-$(VERSION)
+		man/cryptsetup-suspend.7.in tests $(DISTDIR)/
+	find $(DISTDIR) -type d -exec chmod 0755 {} +
+	find $(DISTDIR) -type f -exec chmod 0644 {} +
+	chmod 0755 $(DISTDIR)/tests/vm/*.sh $(DISTDIR)/tests/vm/*.py
+	tar --owner=0 --group=0 --numeric-owner -czf $(NAME)-$(VERSION).tar.gz $(DISTDIR)
+	rm -rf $(DISTDIR)
 
 clean:
 	rm -f $(GENERATED) $(NAME)-$(VERSION).tar.gz

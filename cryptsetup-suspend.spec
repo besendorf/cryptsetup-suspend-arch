@@ -1,13 +1,13 @@
 # Assisted-by: Claude Opus 5.5
 
 Name:           cryptsetup-suspend
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Wipe LUKS volume keys from memory on system suspend
 
 License:        GPL-3.0-or-later AND GPL-2.0-or-later
 # Port of debian/scripts/suspend from the Debian cryptsetup package
-URL:            https://github.com/besendorf/cryptsetup-suspend
+URL:            https://github.com/besendorf/cryptsetup-suspend-arch
 Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 
 BuildRequires:  gcc
@@ -39,7 +39,7 @@ read from the suspended devices.
 This is a port of the cryptsetup-suspend package from Debian.
 
 %prep
-%autosetup
+%autosetup -n %{name}-arch-%{version}
 
 %build
 %set_build_flags
@@ -80,6 +80,11 @@ make check
 %{_mandir}/man7/cryptsetup-suspend.7*
 
 %changelog
+* Sat Dec 19 2026 Janik Besendorf <janik@besendorf.org> - 0.1.2-1
+- Abort incomplete suspends, order stacked devices and require successful
+  authentication before unlocking sessions
+- Use the Arch port's source archive and include both packaging recipes
+
 * Thu Dec 17 2026 Janik Besendorf <janik@besendorf.org> - 0.1.1-1
 - Mirror the host's symlinked /usr directories in the chroot; fixes the
   suspend on systems where /usr/lib64 is a symlink (Arch Linux)
