@@ -39,16 +39,23 @@ builds are compiled but haven't been tested.
 
 ### Arch Linux
 
-Use the recipe from `v0.1.2` or later. The recipe bundled with `v0.1.1`
-expects the wrong directory name. The package isn't in the AUR yet.
-The PKGBUILD downloads a source archive pinned to the release's source
-commit and verifies its SHA-256 checksum. The final packaging commit
-records that checksum, so the recipe can be included in the tag.
+Install [cryptsetup-suspend from the AUR][aur]. With `base-devel` and
+`git` installed, clone the package repository, review the PKGBUILD and
+build as a regular user.
 
 ```sh
-cd packaging/archlinux
+git clone https://aur.archlinux.org/cryptsetup-suspend.git
+cd cryptsetup-suspend
+less PKGBUILD
 makepkg -si
 ```
+
+**Before suspending for the first time**, make sure you can unlock each
+LUKS device on wake. If you use TPM2, FIDO2 or PKCS#11 at boot, you need
+a working passphrase for each such device. The resume prompt appears on
+virtual terminal 8. See [Known limitations](#known-limitations).
+
+[aur]: https://aur.archlinux.org/packages/cryptsetup-suspend
 
 ## Usage
 
@@ -379,9 +386,10 @@ dom0's older Fedora release.
 
 ## Arch Linux packaging status
 
-`packaging/archlinux/PKGBUILD` is meant to become the AUR package. The AUR
-submission guidelines ask uploaders to check a package carefully; `namcap`
-and the VM test are a start, but the review is up to the maintainer.
+The [AUR package][aur] uses the recipe in `packaging/archlinux/PKGBUILD`.
+It downloads an archive pinned to the release's source commit and verifies
+its SHA-256 checksum. If building from a tag, use `v0.1.2` or later.
+The recipe in `v0.1.1` expects the wrong directory name.
 
 ## AI assistance
 
